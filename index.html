@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1日のスケジュール｜『さよならララ』第7話 聖地シミュレーター</title>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+      background: #e2e8f0;
+      color: #f8fafc;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+    }
+    #map {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* 上部HUD */
+    .hud-top {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      pointer-events: none;
+      z-index: 20;
+      flex-wrap: wrap;
+    }
+
+    /* 左上：タイトル＆ホバー解説カード */
+    .title-wrapper {
+      position: relative;
+      pointer-events: auto;
+    }
+    .title-badge {
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(12px);
+      border: 1.5px solid rgba(56, 189, 248, 0.6);
+      border-radius: 12px;
+      padding: 11px 16px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+      cursor: help;
+      transition: border-color 0.2s ease;
+    }
+    .title-badge:hover {
+      border-color: #fde047;
+    }
+    .title-badge .tag {
+      font-size: 11px;
+      color: #38bdf8;
+      font-weight: bold;
+      letter-spacing: 0.06em;
+      margin-bottom: 3px;
+    }
+    .title-badge h1 {
+      font-size: 17px;
+      font-weight: 800;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .hover-hint {
+      font-size: 11px;
+      font-weight: bold;
+      color: #fde047;
+      background: rgba(250, 204, 21, 0.18);
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(250, 204, 21, 0.45);
+    }
+
+    /* ホバー時に展開するルート詳細ポップアップ */
+    .hover-popover {
+      position: absolute;
+      top: calc(100% + 10px);
+      left: 0;
+      width: min(92vw, 440px);
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(16px);
+      border: 1.5px solid rgba(56, 189, 248, 0.65);
+      border-radius: 14px;
+      padding: 16px 18px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(-6px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+    }
+    .title-wrapper:hover .hover-popover,
+    .title-wrapper:focus-within .hover-popover {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .popover-loc {
+      font-size: 14.5px;
+      font-weight: 800;
+      color: #38bdf8;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .popover-story {
+      font-size: 13px;
+      line-height: 1.68;
+      color: #f1f5f9;
+      margin-bottom: 10px;
+    }
+    .popover-trivia {
+      background: rgba(30, 41, 59, 0.95);
+      border-left: 3px solid #fde047;
+      padding: 8px 11px;
+      font-size: 12px;
+      line-height: 1.58;
+      color: #fde68a;
+      border-radius: 0 6px 6px 0;
+    }
+
+    /* 右上HUD */
+    .right-hud {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    .stats-panel {
+      display: flex;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      border-radius: 12px;
+      padding: 8px 14px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+    }
+    .stat-item {
+      text-align: center;
+      min-width: 72px;
+      padding: 0 6px;
+      border-right: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .stat-item:last-child { border-right: none; }
+    .stat-label {
+      font-size: 10px;
+      color: #94a3b8;
+      margin-bottom: 2px;
+    }
+    .stat-value {
+      font-size: 15px;
+      font-weight: 800;
+      color: #38bdf8;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-value.warn { color: #fb7185; }
+
+    .layer-switch {
+      display: flex;
+      gap: 6px;
+      background: rgba(15, 23, 42, 0.92);
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);
+    }
+    .layer-btn {
+      background: transparent;
+      border: none;
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: bold;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .layer-btn.active {
+      background: #0284c7;
+      color: #ffffff;
+    }
+
+    /* 下部コンパクト操作バー */
+    .compact-bar {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(95vw, 760px);
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(14px);
+      border: 1.5px solid rgba(56, 189, 248, 0.55);
+      border-radius: 14px;
+      padding: 10px 16px;
+      z-index: 15;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.35);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .bar-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .stage-pill {
+      background: linear-gradient(90deg, #0284c7, #2563eb);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 11px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .transport-tag {
+      font-size: 12px;
+      color: #fde047;
+      background: rgba(250, 204, 21, 0.14);
+      border: 1px solid rgba(250, 204, 21, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-weight: bold;
+    }
+    .bar-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+    .btn {
+      border: none;
+      border-radius: 9px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      font-family: inherit;
+      white-space: nowrap;
+    }
+    .btn-secondary {
+      background: rgba(51, 65, 85, 0.9);
+      color: #e2e8f0;
+    }
+    .btn-secondary:hover:not(:disabled) { background: #475569; }
+    .btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-replay {
+      background: rgba(14, 165, 233, 0.2);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #7dd3fc;
+    }
+    .btn-replay:hover { background: rgba(14, 165, 233, 0.35); }
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9, #3b82f6);
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(14, 165, 233, 0.35);
+    }
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 18px rgba(14, 165, 233, 0.55);
+    }
+
+    /* 地図上のキャラクター＆乗り物 */
+    .actor-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+      filter: drop-shadow(0 5px 10px rgba(15, 23, 42, 0.45));
+    }
+    .chars-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+      margin-bottom: -4px;
+      z-index: 2;
+    }
+    .char-sprite {
+      width: 48px;
+      height: 48px;
+      display: block;
+    }
+    .vehicle-sprite {
+      width: 82px;
+      height: 30px;
+      z-index: 1;
+    }
+    .mode-badge {
+      background: rgba(15, 23, 42, 0.92);
+      color: #fde047;
+      border: 1.5px solid #fde047;
+      font-size: 11px;
+      font-weight: bold;
+      padding: 2px 9px;
+      border-radius: 999px;
+      margin-bottom: 4px;
+      white-space: nowrap;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.35);
+    }
+    .chaser-badge {
+      background: rgba(225, 29, 72, 0.92);
+      color: #ffffff;
+      border: 1.5px solid #ffffff;
+      font-size: 10px;
+      font-weight: bold;
+      padding: 1px 7px;
+      border-radius: 999px;
+      margin-bottom: 2px;
+      white-space: nowrap;
+    }
+
+    @keyframes hopWalk {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-5px); }
+    }
+    @keyframes hopRunFast {
+      0%, 100% { transform: translateY(0px) rotate(-2deg); }
+      50% { transform: translateY(-8px) rotate(4deg); }
+    }
+    .anim-walk { animation: hopWalk 0.45s infinite ease-in-out; }
+    .anim-run { animation: hopRunFast 0.25s infinite ease-in-out; }
+
+    /* 乗換・中継ポイントのラベル */
+    .transit-pin {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1.5px solid #f59e0b;
+      color: #fde68a;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+      cursor: help;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+    .transit-pin:hover {
+      border-color: #38bdf8;
+      transform: translateY(-1px);
+    }
+
+    /* 地点ホバー地理情報カード（MapLibre Popup カスタマイズ） */
+    .geo-popup .maplibregl-popup-content {
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(14px);
+      border: 1.5px solid rgba(56, 189, 248, 0.65);
+      border-radius: 12px;
+      padding: 12px 14px;
+      color: #f8fafc;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+      max-width: 290px;
+    }
+    .geo-popup .maplibregl-popup-tip {
+      border-top-color: rgba(15, 23, 42, 0.96);
+      border-bottom-color: rgba(15, 23, 42, 0.96);
+    }
+    .geo-card-badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 800;
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.15);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      padding: 1px 7px;
+      border-radius: 999px;
+      margin-bottom: 5px;
+    }
+    .geo-card-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 4px;
+      line-height: 1.4;
+    }
+    .geo-card-meta {
+      font-size: 11px;
+      color: #94a3b8;
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 7px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .geo-card-desc {
+      font-size: 12px;
+      line-height: 1.55;
+      color: #e2e8f0;
+      margin-bottom: 9px;
+    }
+    .geo-card-links {
+      display: flex;
+      gap: 6px;
+    }
+    .geo-link-btn {
+      flex: 1;
+      text-align: center;
+      text-decoration: none;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 8px;
+      border-radius: 7px;
+      transition: all 0.15s ease;
+    }
+    .geo-link-gmap {
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      color: #ffffff;
+    }
+    .geo-link-gmap:hover {
+      filter: brightness(1.12);
+    }
+    .geo-link-gsi {
+      background: rgba(51, 65, 85, 0.9);
+      color: #fde047;
+      border: 1px solid rgba(250, 204, 21, 0.35);
+    }
+    .geo-link-gsi:hover {
+      background: #475569;
+    }
+
+    /* リザルトモーダル */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.8);
+      backdrop-filter: blur(8px);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 30;
+      padding: 16px;
+    }
+    .modal-overlay.active { display: flex; }
+    .result-card {
+      background: linear-gradient(160deg, #0f172a, #1e293b);
+      border: 2px solid #38bdf8;
+      border-radius: 20px;
+      max-width: 520px;
+      width: 100%;
+      padding: 28px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
+    }
+    .result-rank {
+      font-size: 13px;
+      color: #38bdf8;
+      font-weight: bold;
+      letter-spacing: 0.1em;
+    }
+    .result-title {
+      font-size: 24px;
+      font-weight: 800;
+      margin: 8px 0 16px;
+      color: #fde047;
+    }
+    .result-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 18px;
+      text-align: left;
+    }
+    .result-box {
+      background: rgba(15, 23, 42, 0.75);
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .result-box span { display: block; font-size: 11px; color: #94a3b8; }
+    .result-box strong { font-size: 18px; color: #f8fafc; }
+    .result-comment {
+      font-size: 13px;
+      line-height: 1.65;
+      color: #cbd5e1;
+      background: rgba(56, 189, 248, 0.1);
+      padding: 12px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <!-- 上部HUD -->
+  <div class="hud-top">
+    <div class="title-wrapper" tabindex="0">
+      <div class="title-badge">
+        <div class="tag">『さよならララ』第7話 聖地シミュレーター</div>
+        <h1>1日のスケジュール <span class="hover-hint">ℹ️ 次のルート解説</span></h1>
+      </div>
+
+      <div class="hover-popover">
+        <div class="popover-loc" id="pop-loc">現在地：大津市松原町（瀬田川大橋たもと・茉里の家）</div>
+        <div class="popover-story" id="pop-story"></div>
+        <div class="popover-trivia" id="pop-trivia"></div>
+      </div>
+    </div>
+
+    <div class="right-hud">
+      <div class="stats-panel">
+        <div class="stat-item">
+          <div class="stat-label">現在時刻</div>
+          <div class="stat-value" id="hud-time">07:30</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">現在標高</div>
+          <div class="stat-value" id="hud-alt">85 m</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">累計移動距離</div>
+          <div class="stat-value" id="hud-dist">0.0 km</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">累計歩数</div>
+          <div class="stat-value" id="hud-steps">0 歩</div>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:6px; align-items:center;">
+        <div class="layer-switch">
+          <button class="layer-btn active" id="btn-se-toggle" onclick="toggleSoundEffect()">🔊 効果音 ON</button>
+        </div>
+        <div class="layer-switch">
+          <button class="layer-btn active" id="btn-bright" onclick="switchMapType('bright')">✨ クリアパステル地図</button>
+          <button class="layer-btn" id="btn-gsi" onclick="switchMapType('gsi')">🗾 国土地理院地図</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 下部コンパクト操作バー -->
+  <div class="compact-bar">
+    <div class="bar-info">
+      <span class="stage-pill" id="stage-pill">STAGE 1 / 5</span>
+      <span class="transport-tag" id="transport-tag">📍 出発地点：大津市松原町（次は電車で大移動！）</span>
+    </div>
+    <div class="bar-controls">
+      <button class="btn btn-secondary" id="btn-prev" disabled>◀ 前へ</button>
+      <button class="btn btn-replay" id="btn-replay" style="display:none;">↻ 再生</button>
+      <button class="btn btn-primary" id="btn-next">次のルートへ ▶</button>
+    </div>
+  </div>
+
+  <!-- クリアリザルト画面 -->
+  <div class="modal-overlay" id="result-modal">
+    <div class="result-card">
+      <div class="result-rank">MISSION COMPLETE // 聖地動線検証完了</div>
+      <div class="result-title">称号：琵琶湖縦断・鉄人マーメイド</div>
+      <div class="result-grid">
+        <div class="result-box">
+          <span>総移動距離（高低差含む）</span>
+          <strong>68.4 km</strong>
+        </div>
+        <div class="result-box">
+          <span>実測所要時間（乗換・徒歩込）</span>
+          <strong>約 4時間 45分</strong>
+        </div>
+        <div class="result-box">
+          <span>最大標高差</span>
+          <strong>1,015 m（85m ⇄ 1,100m）</strong>
+        </div>
+        <div class="result-box">
+          <span>推定徒歩歩数</span>
+          <strong>16,800 歩</strong>
+        </div>
+      </div>
+      <div class="result-comment">
+        <strong>【考証結論】</strong><br />
+        朝の早起き電車乗り継ぎ（山科・志賀経由）から標高1,100mのびわ湖テラス、午後の山中アトリエでの大喧嘩、そして大津なぎさ公園までの全力疾走！1日で巡ると総移動距離は約68kmに達する、人魚にとっては超ハードなトライアスロンでした。
+      </div>
+      <button class="btn btn-primary" id="btn-restart">最初からもう一度体験する ↻</button>
+    </div>
+  </div>
+
+  <script>
+    const SVG_LALA = `
+      <svg class="char-sprite" viewBox="0 0 18 18" shape-rendering="crispEdges">
+        <path fill="#ffffff" d="M5,0 h6 v1 h2 v1 h1 v2 h2 v3 h1 v2 h-2 v2 h-1 v3 h-2 v3 h-7 v-3 h-2 v-3 h-2 v-5 h2 v-2 h1 v-2 h2 z M1,14 h3 v3 h-3 z"/>
+        <path fill="#c81e1e" d="M6,1 h4 v1 h2 v2 h2 v2 h2 v1 h-1 v1 h-12 v-1 h-1 v-3 h2 v-2 h2 z M4,8 h1 v2 h-1 z M13,8 h1 v2 h-1 z"/>
+        <path fill="#7f1d1d" d="M3,7 h1 v2 h-1 z M14,7 h1 v1 h-1 z M13,9 h1 v1 h-1 z M4,10 h2 v3 h-2 z M11,10 h3 v1 h-3 z M3,13 h2 v2 h-2 z M3,16 h1 v1 h-1 z"/>
+        <rect x="2" y="15" width="1" height="1" fill="#c81e1e"/>
+        <rect x="3" y="15" width="1" height="1" fill="#bef264"/>
+        <path fill="#fae3d9" d="M6,6 h1 v1 h3 v-1 h1 v1 h1 v3 h-7 v-3 h1 z M6,10 h5 v4 h-5 z"/>
+        <rect x="5" y="9" width="2" height="1" fill="#fecdd3"/>
+        <rect x="10" y="9" width="2" height="1" fill="#fecdd3"/>
+        <rect x="6" y="7" width="1" height="2" fill="#0252cc"/>
+        <rect x="10" y="7" width="1" height="2" fill="#0252cc"/>
+        <rect x="8" y="10" width="1" height="1" fill="#c81e1e"/>
+        <rect x="7" y="11" width="1" height="1" fill="#c81e1e"/>
+        <rect x="9" y="11" width="1" height="1" fill="#c81e1e"/>
+        <rect x="7" y="12" width="1" height="1" fill="#7f1d1d"/>
+        <rect x="8" y="12" width="1" height="1" fill="#f59e0b"/>
+        <rect x="9" y="12" width="1" height="1" fill="#7f1d1d"/>
+      </svg>`;
+
+    const SVG_LUKA = `
+      <svg class="char-sprite" viewBox="0 0 18 18" shape-rendering="crispEdges">
+        <path fill="#ffffff" d="M5,0 h8 v1 h2 v1 h1 v2 h1 v7 h-1 v2 h-2 v3 h-8 v-3 h-2 v-2 h-1 v-7 h1 v-2 h1 v-1 h2 z"/>
+        <path fill="#d6cc99" d="M6,1 h6 v1 h2 v2 h1 v2 h1 v4 h-1 v1 h-3 v-4 h-1 v-1 h-1 v1 h-1 v-2 h-1 v2 h-1 v-1 h-1 v1 h-1 v4 h-3 v-1 h-1 v-4 h1 v-2 h1 v-2 h2 z"/>
+        <rect x="8" y="5" width="1" height="1" fill="#9e9466"/>
+        <rect x="4" y="11" width="2" height="1" fill="#9e9466"/>
+        <rect x="11" y="11" width="2" height="1" fill="#9e9466"/>
+        <path fill="#fae3d9" d="M6,7 h1 v1 h1 v-1 h1 v1 h1 v-1 h1 v1 h1 v3 h-7 v-3 h1 z"/>
+        <rect x="5" y="10" width="2" height="1" fill="#fecdd3"/>
+        <rect x="10" y="10" width="2" height="1" fill="#fecdd3"/>
+        <rect x="6" y="8" width="1" height="2" fill="#0284c7"/>
+        <rect x="10" y="8" width="1" height="2" fill="#0284c7"/>
+        <rect x="6" y="11" width="1" height="3" fill="#ffffff"/>
+        <rect x="10" y="11" width="1" height="3" fill="#ffffff"/>
+        <rect x="7" y="11" width="3" height="3" fill="#1e3a8a"/>
+        <rect x="8" y="11" width="1" height="1" fill="#f43f5e"/>
+        <rect x="7" y="12" width="1" height="1" fill="#f43f5e"/>
+        <rect x="9" y="12" width="1" height="1" fill="#f43f5e"/>
+        <rect x="6" y="14" width="5" height="1" fill="#111827"/>
+      </svg>`;
+
+    const SVG_TRAIN = `
+      <svg class="vehicle-sprite" viewBox="0 0 80 30">
+        <rect x="4" y="4" width="72" height="20" rx="5" fill="#f8fafc" stroke="#1e293b" stroke-width="2"/>
+        <rect x="4" y="15" width="72" height="5" fill="#16a34a"/>
+        <rect x="10" y="8" width="10" height="6" rx="1" fill="#38bdf8"/>
+        <rect x="24" y="8" width="12" height="6" rx="1" fill="#38bdf8"/>
+        <rect x="40" y="8" width="12" height="6" rx="1" fill="#38bdf8"/>
+        <rect x="56" y="8" width="12" height="6" rx="1" fill="#38bdf8"/>
+        <circle cx="18" cy="25" r="3.5" fill="#334155" stroke="#94a3b8" stroke-width="1"/>
+        <circle cx="62" cy="25" r="3.5" fill="#334155" stroke="#94a3b8" stroke-width="1"/>
+      </svg>`;
+
+    const SVG_BUS = `
+      <svg class="vehicle-sprite" viewBox="0 0 80 30">
+        <rect x="8" y="4" width="64" height="20" rx="4" fill="#ef4444" stroke="#ffffff" stroke-width="1.5"/>
+        <rect x="13" y="8" width="12" height="6" rx="1" fill="#e0f2fe"/>
+        <rect x="29" y="8" width="12" height="6" rx="1" fill="#e0f2fe"/>
+        <rect x="45" y="8" width="12" height="6" rx="1" fill="#e0f2fe"/>
+        <rect x="61" y="8" width="7" height="10" rx="1" fill="#bae6fd"/>
+        <circle cx="22" cy="25" r="4" fill="#0f172a" stroke="#cbd5e1" stroke-width="1.5"/>
+        <circle cx="58" cy="25" r="4" fill="#0f172a" stroke="#cbd5e1" stroke-width="1.5"/>
+      </svg>`;
+
+    const SVG_ROPEWAY = `
+      <svg class="vehicle-sprite" viewBox="0 0 80 30">
+        <line x1="0" y1="3" x2="80" y2="3" stroke="#eab308" stroke-width="2"/>
+        <line x1="40" y1="3" x2="40" y2="8" stroke="#64748b" stroke-width="2.5"/>
+        <rect x="16" y="8" width="48" height="19" rx="5" fill="#0284c7" stroke="#ffffff" stroke-width="1.5"/>
+        <rect x="21" y="11" width="16" height="8" rx="1.5" fill="#e0f2fe"/>
+        <rect x="43" y="11" width="16" height="8" rx="1.5" fill="#e0f2fe"/>
+      </svg>`;
+
+    const transitStops = [
+      {
+        coords: [135.9006, 34.9798],
+        label: "🚉 JR石山駅（乗車）",
+        geoTitle: "JR石山駅（東海道本線・琵琶湖線）",
+        geoAlt: "約 91 m",
+        geoDesc: "滋賀県大津市粟津町。新快速停車駅であり、京阪石山駅とも隣接する大津市南部の交通拠点。"
+      },
+      {
+        coords: [135.8172, 34.9922],
+        label: "🔄 JR山科駅（湖西線へ乗換）",
+        geoTitle: "JR山科駅（琵琶湖線・湖西線分岐）",
+        geoAlt: "約 48 m",
+        geoDesc: "京都市山科区。琵琶湖線から琵琶湖西岸を北上する湖西線へ乗り換える最重要ジャンクション。"
+      },
+      {
+        coords: [135.9188, 35.2036],
+        label: "🚌 JR志賀駅（連絡バスへ乗換）",
+        geoTitle: "JR志賀駅（湖西線・江若交通バス発着）",
+        geoAlt: "約 96 m",
+        geoDesc: "滋賀県大津市木戸。びわ湖バレイへの連絡バス（所要約10分）が発着する最寄り駅。"
+      },
+      {
+        coords: [135.8565, 35.0235],
+        label: "🚉 JR大津京駅（山道へ分岐）",
+        geoTitle: "JR大津京駅（湖西線・山中町方面）",
+        geoAlt: "約 94 m",
+        geoDesc: "滋賀県大津市皇子が丘。比叡山・山中町方面の峠道および大津市街北部へのアクセス拠点。"
+      }
+    ];
+
+    const stages = [
+      {
+        pill: "STAGE 1 / 5",
+        transport: "📍 出発前：大津市松原町（次は電車で大移動！）",
+        title: "現在地：大津市松原町（茉里の家）→ 次は山麓駅へ！",
+        geoTitle: "大津市松原町（瀬田川大橋西詰）",
+        geoDesc: "瀬田川（琵琶湖唯一の流出河川）に架かる瀬田川大橋のたもと。作中の窓景観と一致する出発モデル地。",
+        time: "07:30",
+        alt: "85 m",
+        dist: "0.0 km",
+        steps: "0 歩",
+        story: "【これからのルート予告】土曜日午前10時、ルカと「びわ湖テラス」で待ち合わせ！このあとララは1人でJR石山駅まで歩き、JR琵琶湖線→山科乗換→JR湖西線→江若バスを乗り継いで、琵琶湖西岸のロープウェイ山麓駅まで一気に北上します。",
+        trivia: "💡 早起きツッコミ：自宅（琵琶湖南端）から待ち合わせ場所までは片道約1時間40分！人魚なのに朝7時前には起きて身支度しないと絶対に間に合わない超ハードな朝活です。",
+        coords: [135.9056, 34.9780],
+        zoom: 14.4,
+        pitch: 48,
+        bearing: -15,
+        idleCast: "lala",
+        segments: []
+      },
+      {
+        pill: "STAGE 2 / 5",
+        transport: "🚶徒歩 → 🚃JR線 → 🚌バス（山麓駅でルカ合流！）",
+        title: "現在地：びわ湖バレイ山麓駅 → 次は標高1,100m山頂へ！",
+        geoTitle: "びわ湖バレイ 山麓駅（ロープウェイ乗場）",
+        geoDesc: "比良山系・打見山の麓に位置するロープウェイ山麓駅。ここでルカと合流し山頂へ向かう。",
+        time: "09:10",
+        alt: "320 m",
+        dist: "28.5 km",
+        steps: "3,400 歩",
+        story: "【これからのルート予告】山麓駅で無事にルカと合流！このあと2人で日本最速クラスの観光ロープウェイに乗り込み、一気に標高1,100mの山頂テラス「びわ湖テラス」へ駆け上がります。",
+        trivia: "💡 聖地＆名シーン予告：山頂のテラスではルカが名物のカレーパンを買ったり、展望デッキで派手に転んでしまう名シーンが待っています！",
+        coords: [135.9038, 35.2208],
+        zoom: 14.0,
+        pitch: 50,
+        bearing: -25,
+        idleCast: "both",
+        segments: [
+          {
+            from: [135.9056, 34.9780],
+            to: [135.9006, 34.9798],
+            mode: "walk",
+            cast: "lala",
+            badge: "🚶 徒歩でJR石山駅へ",
+            duration: 2000,
+            zoom: 14.4
+          },
+          {
+            from: [135.9006, 34.9798],
+            to: [135.8172, 34.9922],
+            mode: "train",
+            cast: "lala",
+            badge: "🚃 JR琵琶湖線",
+            duration: 1400,
+            zoom: 13.4
+          },
+          {
+            from: [135.8172, 34.9922],
+            to: [135.9188, 35.2036],
+            mode: "train",
+            cast: "lala",
+            badge: "🚃 JR湖西線（山科乗換）",
+            duration: 2600,
+            zoom: 13.2
+          },
+          {
+            from: [135.9188, 35.2036],
+            to: [135.9038, 35.2208],
+            mode: "bus",
+            cast: "lala",
+            badge: "🚌 江若バス（志賀駅発）",
+            duration: 1800,
+            zoom: 14.0
+          }
+        ]
+      },
+      {
+        pill: "STAGE 3 / 5",
+        transport: "🚡 びわ湖バレイ ロープウェイ（2人乗車）",
+        title: "現在地：びわ湖テラス（標高1,100m）→ 次は山上のアトリエへ！",
+        geoTitle: "びわ湖テラス（打見山・蓬莱山山頂エリア）",
+        geoDesc: "標高約1,100mの展望テラス。琵琶湖の南北を一望する絶景スポットで、第7話前半のデート舞台。",
+        time: "10:00",
+        alt: "1,100 m",
+        dist: "30.3 km",
+        steps: "5,200 歩",
+        story: "【これからのルート予告】山頂デートを楽しんだ後、2人は再びロープウェイとバスで山を降り、JR湖西線で南下。大津京駅から山道を登り、ルカが絵を描いている標高400mの山上アトリエへ向かいます。",
+        trivia: "💡 展開予告：アトリエでルカの絵を見たララは大ショック！このあと2人は大喧嘩になり、波乱の後半戦へ突入します。",
+        coords: [135.8878, 35.2155],
+        zoom: 14.2,
+        pitch: 52,
+        bearing: 40,
+        idleCast: "both",
+        segments: [
+          {
+            from: [135.9038, 35.2208],
+            to: [135.8878, 35.2155],
+            mode: "ropeway",
+            cast: "both",
+            badge: "🚡 ロープウェイで山頂へ（2人）",
+            duration: 3000,
+            zoom: 14.2
+          }
+        ]
+      },
+      {
+        pill: "STAGE 4 / 5",
+        transport: "🚡ロープウェイ → 🚃JR湖西線 → 🚶山道徒歩",
+        title: "現在地：山上のアトリエ（標高400m）→ 次は湖畔へ全力疾走！",
+        geoTitle: "山上のアトリエ（比叡山ドライブウェイ・夢見が丘周辺）",
+        geoDesc: "大津市街と近江大橋を見下ろす標高約400mの山腹エリア。ここから湖畔まで約5.5kmの急坂が続く。",
+        time: "14:30",
+        alt: "400 m",
+        dist: "56.8 km",
+        steps: "9,100 歩",
+        story: "【これからのルート予告】アトリエで大喧嘩したララは、感情を抑えきれず外へ飛び出します！このあと山腹（夢見が丘周辺）から真下の湖岸「大津なぎさ公園」まで、乗り物なしの全力疾走＆ルカの必死の追跡劇が始まります！",
+        trivia: "💡 全力疾走ツッコミ：標高400mの山道から湖岸まで約5.5kmのダウンヒル走！人間になったばかりとは思えない驚異の脚力です。",
+        coords: [135.8436, 35.0163],
+        zoom: 14.2,
+        pitch: 50,
+        bearing: 60,
+        idleCast: "both",
+        segments: [
+          {
+            from: [135.8878, 35.2155],
+            to: [135.9038, 35.2208],
+            mode: "ropeway",
+            cast: "both",
+            badge: "🚡 ロープウェイ下山",
+            duration: 1600,
+            zoom: 14.0
+          },
+          {
+            from: [135.9038, 35.2208],
+            to: [135.9188, 35.2036],
+            mode: "bus",
+            cast: "both",
+            badge: "🚌 連絡バスで志賀駅へ",
+            duration: 1300,
+            zoom: 13.8
+          },
+          {
+            from: [135.9188, 35.2036],
+            to: [135.8565, 35.0235],
+            mode: "train",
+            cast: "both",
+            badge: "🚃 JR湖西線で南下",
+            duration: 2600,
+            zoom: 13.2
+          },
+          {
+            from: [135.8565, 35.0235],
+            to: [135.8436, 35.0163],
+            mode: "walk",
+            cast: "both",
+            badge: "🚶 山道を登ってアトリエへ",
+            duration: 2000,
+            zoom: 14.2
+          }
+        ]
+      },
+      {
+        pill: "STAGE 5 / 5",
+        transport: "🏃‍♂️💨 徒歩全力疾走（ララ逃走 → ルカ追跡）",
+        title: "ゴール地点：大津なぎさ公園（におの浜・湖畔ベンチ）",
+        geoTitle: "大津なぎさ公園（におの浜・SL公園付近湖畔）",
+        geoDesc: "びわ湖大津プリンスホテルを対岸に望む湖岸緑地公園。第7話ラストの花火シーンの聖地。",
+        time: "19:30",
+        alt: "85 m",
+        dist: "68.4 km",
+        steps: "16,800 歩",
+        story: "【ゴール到達】山から湖岸まで走り抜けた2人が辿り着いたのは、対岸にびわ湖大津プリンスホテルを望む「大津なぎさ公園」のベンチ。夜空の打ち上げ花火の下で、2人はついに心を通わせます。",
+        trivia: "💡 聖地考証メモ：におの浜2丁目・SL公園近くの湖岸ベンチが第7話クライマックスの舞台。下の「リザルトを見る」から1日の総移動データを確認できます！",
+        coords: [135.8872, 34.9978],
+        zoom: 14.5,
+        pitch: 48,
+        bearing: 30,
+        idleCast: "both",
+        segments: [
+          {
+            from: [135.8436, 35.0163],
+            to: [135.8872, 34.9978],
+            mode: "chase",
+            cast: "chase",
+            badge: "💨 ララ全力疾走！",
+            duration: 4800,
+            zoom: 14.2
+          }
+        ]
+      }
+    ];
+
+    const fullRouteCoords = [
+      [135.9056, 34.9780],
+      [135.9006, 34.9798],
+      [135.8172, 34.9922],
+      [135.9188, 35.2036],
+      [135.9038, 35.2208],
+      [135.8878, 35.2155],
+      [135.9038, 35.2208],
+      [135.9188, 35.2036],
+      [135.8565, 35.0235],
+      [135.8436, 35.0163],
+      [135.8872, 34.9978]
+    ];
+
+    let currentStep = 0;
+    let animFrameId = null;
+    const VIEW_PADDING = { top: 85, bottom: 95, left: 20, right: 20 };
+
+    // === 移動手段別リアルタイム効果音（Web Audio API） ===
+    let audioCtx = null;
+    let isSoundEnabled = true;
+    let seTimers = [];
+    let seNodes = [];
+
+    window.toggleSoundEffect = function() {
+      isSoundEnabled = !isSoundEnabled;
+      const btn = document.getElementById("btn-se-toggle");
+      if (isSoundEnabled) {
+        btn.innerText = "🔊 効果音 ON";
+        btn.classList.add("active");
+        ensureAudio();
+      } else {
+        btn.innerText = "🔇 効果音 OFF";
+        btn.classList.remove("active");
+        stopSegmentSound();
+      }
+    };
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    function stopSegmentSound() {
+      seTimers.forEach(id => clearInterval(id));
+      seTimers = [];
+      seNodes.forEach(node => {
+        try { node.stop(); } catch (e) {}
+        try { node.disconnect(); } catch (e) {}
+      });
+      seNodes = [];
+    }
+
+    function triggerFootstepSound(isRun) {
+      if (!isSoundEnabled || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      const len = audioCtx.sampleRate * (isRun ? 0.08 : 0.11);
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(isRun ? 430 : 300, now);
+      filter.Q.setValueAtTime(1.4, now);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(isRun ? 0.24 : 0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (isRun ? 0.08 : 0.11));
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      src.start(now);
+    }
+
+    function playSegmentSound(mode, durationMs) {
+      stopSegmentSound();
+      if (!isSoundEnabled) return;
+      ensureAudio();
+      const now = audioCtx.currentTime;
+      const durSec = Math.max(durationMs / 1000, 0.3);
+
+      if (mode === "walk") {
+        triggerFootstepSound(false);
+        const timer = setInterval(() => triggerFootstepSound(false), 450);
+        seTimers.push(timer);
+      } else if (mode === "chase") {
+        triggerFootstepSound(true);
+        const timer = setInterval(() => triggerFootstepSound(true), 230);
+        seTimers.push(timer);
+      } else if (mode === "train") {
+        // 電車の飛馳風切り音
+        const bufSize = Math.floor(audioCtx.sampleRate * durSec);
+        const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+
+        const wind = audioCtx.createBufferSource();
+        wind.buffer = buf;
+        const bp = audioCtx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(320, now);
+        bp.frequency.linearRampToValueAtTime(640, now + durSec * 0.5);
+        bp.frequency.linearRampToValueAtTime(360, now + durSec);
+
+        const g = audioCtx.createGain();
+        g.gain.setValueAtTime(0.01, now);
+        g.gain.linearRampToValueAtTime(0.14, now + 0.15);
+        g.gain.setValueAtTime(0.14, now + Math.max(0.16, durSec - 0.15));
+        g.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+
+        wind.connect(bp);
+        bp.connect(g);
+        g.connect(audioCtx.destination);
+        wind.start(now);
+        seNodes.push(wind);
+
+        // レールの継ぎ目音「ガタン・ゴトン」
+        const triggerClack = () => {
+          if (!isSoundEnabled || !audioCtx) return;
+          const t0 = audioCtx.currentTime;
+          [0, 0.14].forEach((offset, idx) => {
+            const osc = audioCtx.createOscillator();
+            const cg = audioCtx.createGain();
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(idx === 0 ? 115 : 95, t0 + offset);
+            osc.frequency.exponentialRampToValueAtTime(42, t0 + offset + 0.08);
+            cg.gain.setValueAtTime(0.22, t0 + offset);
+            cg.gain.exponentialRampToValueAtTime(0.001, t0 + offset + 0.08);
+            osc.connect(cg);
+            cg.connect(audioCtx.destination);
+            osc.start(t0 + offset);
+            osc.stop(t0 + offset + 0.09);
+          });
+        };
+        triggerClack();
+        const clackTimer = setInterval(triggerClack, 560);
+        seTimers.push(clackTimer);
+      } else if (mode === "bus") {
+        // バスの低音エンジン走行音
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(56, now);
+        osc.frequency.linearRampToValueAtTime(68, now + durSec * 0.5);
+        osc.frequency.linearRampToValueAtTime(48, now + durSec);
+
+        const lp = audioCtx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(145, now);
+
+        g.gain.setValueAtTime(0.005, now);
+        g.gain.linearRampToValueAtTime(0.13, now + 0.15);
+        g.gain.setValueAtTime(0.13, now + Math.max(0.16, durSec - 0.15));
+        g.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + durSec + 0.05);
+        seNodes.push(osc);
+      } else if (mode === "ropeway") {
+        // ロープウェイ滑車音
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(320, now + durSec);
+
+        g.gain.setValueAtTime(0.005, now);
+        g.gain.linearRampToValueAtTime(0.08, now + 0.2);
+        g.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+
+        osc.connect(g);
+        g.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + durSec + 0.05);
+        seNodes.push(osc);
+      }
+    }
+    // =====================================================
+
+    // 1番目：クリアパステル地図（OpenFreeMap Bright）、2番目：国土地理院地図 を統合ロードして瞬間切替を実現
+    const map = new maplibregl.Map({
+      container: "map",
+      style: "https://tiles.openfreemap.org/styles/bright",
+      center: stages[0].coords,
+      zoom: stages[0].zoom,
+      pitch: stages[0].pitch,
+      bearing: stages[0].bearing,
+      maxPitch: 56,
+      padding: VIEW_PADDING,
+      antialias: true
+    });
+
+    map.addControl(new maplibregl.NavigationControl(), "bottom-right");
+
+    // === 各地点のホバー地理情報ポップアップ（Googleマップ＆国土地理院リンク付） ===
+    const geoHoverPopup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 16,
+      className: "geo-popup"
+    });
+    let popupHideTimer = null;
+
+    function showGeoInfoPopup(coords, badge, title, alt, desc) {
+      if (popupHideTimer) clearTimeout(popupHideTimer);
+      const [lng, lat] = coords;
+      const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+      const gsiUrl = `https://maps.gsi.go.jp/#16/${lat}/${lng}/`;
+
+      geoHoverPopup
+        .setLngLat(coords)
+        .setHTML(`
+          <div class="geo-card-badge">${badge}</div>
+          <div class="geo-card-title">${title}</div>
+          <div class="geo-card-meta">📍 ${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E ／ 標高 ${alt}</div>
+          <div class="geo-card-desc">${desc}</div>
+          <div class="geo-card-links">
+            <a class="geo-link-btn geo-link-gmap" href="${gmapUrl}" target="_blank" rel="noopener noreferrer">🗺️ Google マップ ↗</a>
+            <a class="geo-link-btn geo-link-gsi" href="${gsiUrl}" target="_blank" rel="noopener noreferrer">🗾 国土地理院 ↗</a>
+          </div>
+        `)
+        .addTo(map);
+
+      const popupEl = geoHoverPopup.getElement();
+      if (popupEl && !popupEl.dataset.boundHover) {
+        popupEl.dataset.boundHover = "true";
+        popupEl.addEventListener("mouseenter", () => {
+          if (popupHideTimer) clearTimeout(popupHideTimer);
+        });
+        popupEl.addEventListener("mouseleave", () => {
+          scheduleHideGeoPopup();
+        });
+      }
+    }
+
+    function scheduleHideGeoPopup() {
+      if (popupHideTimer) clearTimeout(popupHideTimer);
+      popupHideTimer = setTimeout(() => {
+        geoHoverPopup.remove();
+      }, 220);
+    }
+    // =========================================================================
+
+    function setupMapLayers() {
+      // 山岳起伏用の地形データ
+      if (!map.getSource("terrain-dem")) {
+        map.addSource("terrain-dem", {
+          type: "raster-dem",
+          tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+          encoding: "terrarium",
+          tileSize: 256,
+          maxzoom: 15
+        });
+      }
+      map.setTerrain({ source: "terrain-dem", exaggeration: 1.15 });
+
+      // 2番目の切替用：国土地理院地図ソース＆レイヤー（初期状態は非表示）
+      if (!map.getSource("gsi-pale")) {
+        map.addSource("gsi-pale", {
+          type: "raster",
+          tiles: ["https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"],
+          tileSize: 256,
+          attribution: "&copy; 国土地理院"
+        });
+      }
+
+      if (!map.getLayer("gsi-overlay-layer")) {
+        map.addLayer({
+          id: "gsi-overlay-layer",
+          type: "raster",
+          source: "gsi-pale",
+          layout: { visibility: "none" }
+        });
+      }
+
+      // 移動ルート線（常に最前面に表示）
+      if (!map.getSource("route-line")) {
+        map.addSource("route-line", {
+          type: "geojson",
+          data: {
+            type: "Feature",
+            geometry: {
+              type: "LineString",
+              coordinates: fullRouteCoords
+            }
+          }
+        });
+      }
+
+      if (!map.getLayer("route-glow")) {
+        map.addLayer({
+          id: "route-glow",
+          type: "line",
+          source: "route-line",
+          paint: {
+            "line-color": "#0284c7",
+            "line-width": 7,
+            "line-opacity": 0.28
+          }
+        });
+      }
+
+      if (!map.getLayer("route-core")) {
+        map.addLayer({
+          id: "route-core",
+          type: "line",
+          source: "route-line",
+          paint: {
+            "line-color": "#e11d48",
+            "line-width": 3.5,
+            "line-dasharray": [2, 1.5]
+          }
+        });
+      }
+    }
+
+    // 1番目（クリアパステル地図）と2番目（国土地理院地図）を遅延ゼロで即座に切り替え
+    window.switchMapType = function(type) {
+      const isGsi = type === "gsi";
+      document.getElementById("btn-bright").classList.toggle("active", !isGsi);
+      document.getElementById("btn-gsi").classList.toggle("active", isGsi);
+
+      if (map.getLayer("gsi-overlay-layer")) {
+        map.setLayoutProperty("gsi-overlay-layer", "visibility", isGsi ? "visible" : "none");
+      }
+    };
+
+    // 沿線タイルのバックグラウンド事前キャッシュ
+    function prewarmRouteTiles() {
+      const waypoints = [
+        [135.8172, 34.9922],
+        [135.8872, 34.9978],
+        [135.8436, 35.0163],
+        [135.9188, 35.2036],
+        [135.8878, 35.2155]
+      ];
+      let idx = 0;
+      const timer = setInterval(() => {
+        if (idx >= waypoints.length || currentStep !== 0) {
+          clearInterval(timer);
+          if (currentStep === 0) {
+            map.jumpTo({
+              center: stages[0].coords,
+              zoom: stages[0].zoom,
+              pitch: stages[0].pitch,
+              bearing: stages[0].bearing,
+              padding: VIEW_PADDING
+            });
+          }
+          return;
+        }
+        map.jumpTo({ center: waypoints[idx], zoom: 13.5, padding: VIEW_PADDING });
+        setTimeout(() => {
+          if (currentStep === 0) {
+            map.jumpTo({
+              center: stages[0].coords,
+              zoom: stages[0].zoom,
+              pitch: stages[0].pitch,
+              bearing: stages[0].bearing,
+              padding: VIEW_PADDING
+            });
+          }
+        }, 40);
+        idx++;
+      }, 280);
+    }
+
+    const actorEl = document.createElement("div");
+    actorEl.className = "actor-wrapper";
+    const actorMarker = new maplibregl.Marker({ element: actorEl, anchor: "center" })
+      .setLngLat(stages[0].coords)
+      .addTo(map);
+
+    const chaserEl = document.createElement("div");
+    chaserEl.className = "actor-wrapper";
+    chaserEl.innerHTML = `<div class="chaser-badge">💦 待ってララ！</div><div class="anim-run">${SVG_LUKA}</div>`;
+    const chaserMarker = new maplibregl.Marker({ element: chaserEl, anchor: "center" });
+
+    function renderActorVisual(mode, cast, badgeText) {
+      let charsHtml = "";
+      let vehicleHtml = "";
+
+      if (cast !== "chase") {
+        chaserMarker.remove();
+      }
+
+      if (cast === "lala") {
+        const walkClass = mode === "walk" ? "anim-walk" : "";
+        charsHtml = `<div class="chars-row ${walkClass}">${SVG_LALA}</div>`;
+      } else if (cast === "both") {
+        const walkClass = mode === "walk" ? "anim-walk" : "";
+        charsHtml = `<div class="chars-row ${walkClass}">${SVG_LALA}${SVG_LUKA}</div>`;
+      } else if (cast === "chase") {
+        charsHtml = `<div class="chars-row anim-run">${SVG_LALA}</div>`;
+      }
+
+      if (mode === "train") vehicleHtml = SVG_TRAIN;
+      else if (mode === "bus") vehicleHtml = SVG_BUS;
+      else if (mode === "ropeway") vehicleHtml = SVG_ROPEWAY;
+
+      const badgeHtml = badgeText ? `<div class="mode-badge">${badgeText}</div>` : "";
+      actorEl.innerHTML = `${badgeHtml}${charsHtml}${vehicleHtml}`;
+    }
+
+    renderActorVisual("idle", "lala", "📍 出発準備中");
+
+    document.getElementById("pop-loc").innerText = stages[0].title;
+    document.getElementById("pop-story").innerText = stages[0].story;
+    document.getElementById("pop-trivia").innerText = stages[0].trivia;
+
+    function playSegmentsAnimation(segments, finalCoords, finalCast, finalCamera) {
+      if (animFrameId) cancelAnimationFrame(animFrameId);
+      stopSegmentSound();
+
+      if (!segments || segments.length === 0) {
+        actorMarker.setLngLat(finalCoords);
+        renderActorVisual("idle", finalCast, "");
+        map.jumpTo({
+          center: finalCoords,
+          zoom: finalCamera.zoom,
+          pitch: finalCamera.pitch,
+          bearing: finalCamera.bearing,
+          padding: VIEW_PADDING
+        });
+        return;
+      }
+
+      let segIndex = 0;
+
+      function runNextSegment() {
+        if (segIndex >= segments.length) {
+          stopSegmentSound();
+          chaserMarker.remove();
+          actorMarker.setLngLat(finalCoords);
+          renderActorVisual("idle", finalCast, "✅ 到着！");
+          map.easeTo({
+            center: finalCoords,
+            zoom: finalCamera.zoom,
+            pitch: finalCamera.pitch,
+            bearing: finalCamera.bearing,
+            padding: VIEW_PADDING,
+            duration: 600
+          });
+          return;
+        }
+
+        const seg = segments[segIndex];
+        renderActorVisual(seg.mode, seg.cast, seg.badge);
+        playSegmentSound(seg.mode, seg.duration);
+
+        if (seg.cast === "chase") {
+          chaserMarker.setLngLat(seg.from).addTo(map);
+        }
+
+        const startZoom = map.getZoom();
+        const targetZoom = seg.zoom || finalCamera.zoom;
+        const startTime = performance.now();
+
+        function step(now) {
+          const elapsed = now - startTime;
+          const t = Math.min(elapsed / seg.duration, 1);
+
+          const ease = (seg.mode === "train" || seg.mode === "ropeway")
+            ? t
+            : t * (2 - t);
+
+          const lng = seg.from[0] + (seg.to[0] - seg.from[0]) * ease;
+          const lat = seg.from[1] + (seg.to[1] - seg.from[1]) * ease;
+          actorMarker.setLngLat([lng, lat]);
+
+          if (seg.cast === "chase") {
+            const chaseProgress = Math.max(0, ease - 0.14);
+            const cLng = seg.from[0] + (seg.to[0] - seg.from[0]) * chaseProgress;
+            const cLat = seg.from[1] + (seg.to[1] - seg.from[1]) * chaseProgress;
+            chaserMarker.setLngLat([cLng, cLat]);
+          }
+
+          const zoomEase = t * (2 - t);
+          map.jumpTo({
+            center: [lng, lat],
+            zoom: startZoom + (targetZoom - startZoom) * zoomEase,
+            padding: VIEW_PADDING
+          });
+
+          if (t < 1) {
+            animFrameId = requestAnimationFrame(step);
+          } else {
+            segIndex++;
+            runNextSegment();
+          }
+        }
+
+        animFrameId = requestAnimationFrame(step);
+      }
+
+      runNextSegment();
+    }
+
+    const stagePins = [];
+
+    map.on("load", () => {
+      setupMapLayers();
+
+      transitStops.forEach(tr => {
+        const el = document.createElement("div");
+        el.className = "transit-pin";
+        el.innerText = tr.label;
+
+        el.addEventListener("mouseenter", () => {
+          showGeoInfoPopup(tr.coords, "交通乗換・経由地点", tr.geoTitle, tr.geoAlt, tr.geoDesc);
+        });
+        el.addEventListener("mouseleave", scheduleHideGeoPopup);
+
+        new maplibregl.Marker({ element: el, anchor: "left", offset: [10, 0] })
+          .setLngLat(tr.coords)
+          .addTo(map);
+      });
+
+      stages.forEach((stage, idx) => {
+        const el = document.createElement("div");
+        el.style.width = "26px";
+        el.style.height = "26px";
+        el.style.borderRadius = "50%";
+        el.style.background = idx === 0 ? "#fb7185" : "#0284c7";
+        el.style.border = "2.5px solid #ffffff";
+        el.style.color = "#ffffff";
+        el.style.fontWeight = "bold";
+        el.style.fontSize = "12px";
+        el.style.display = "flex";
+        el.style.alignItems = "center";
+        el.style.justifyContent = "center";
+        el.style.boxShadow = "0 4px 10px rgba(0,0,0,0.35)";
+        el.style.cursor = "pointer";
+        el.innerText = idx + 1;
+
+        el.addEventListener("mouseenter", () => {
+          showGeoInfoPopup(stage.coords, stage.pill, stage.geoTitle, stage.alt, stage.geoDesc);
+        });
+        el.addEventListener("mouseleave", scheduleHideGeoPopup);
+        el.addEventListener("click", () => goToStage(idx, true));
+
+        new maplibregl.Marker({ element: el })
+          .setLngLat(stage.coords)
+          .addTo(map);
+        stagePins.push(el);
+      });
+
+      setTimeout(prewarmRouteTiles, 600);
+    });
+
+    function goToStage(index, animate = true) {
+      currentStep = index;
+      const s = stages[index];
+
+      document.getElementById("stage-pill").innerText = s.pill;
+      document.getElementById("transport-tag").innerText = s.transport;
+
+      document.getElementById("pop-loc").innerText = s.title;
+      document.getElementById("pop-story").innerText = s.story;
+      document.getElementById("pop-trivia").innerText = s.trivia;
+
+      document.getElementById("hud-time").innerText = s.time;
+      document.getElementById("hud-alt").innerText = s.alt;
+      document.getElementById("hud-dist").innerText = s.dist;
+      document.getElementById("hud-steps").innerText = s.steps;
+
+      const altEl = document.getElementById("hud-alt");
+      if (parseInt(s.alt) >= 400) altEl.classList.add("warn");
+      else altEl.classList.remove("warn");
+
+      stagePins.forEach((el, idx) => {
+        el.style.background = idx === index ? "#fb7185" : "#0284c7";
+        el.style.transform = idx === index ? "scale(1.2)" : "scale(1)";
+      });
+
+      document.getElementById("btn-prev").disabled = index === 0;
+      document.getElementById("btn-replay").style.display = index > 0 ? "inline-block" : "none";
+
+      const nextBtn = document.getElementById("btn-next");
+      if (index === stages.length - 1) {
+        nextBtn.innerText = "リザルトを見る 🏆";
+      } else {
+        nextBtn.innerText = "次のルートへ ▶";
+      }
+
+      if (animate) {
+        playSegmentsAnimation(s.segments, s.coords, s.idleCast, s);
+      } else {
+        if (animFrameId) cancelAnimationFrame(animFrameId);
+        stopSegmentSound();
+        chaserMarker.remove();
+        actorMarker.setLngLat(s.coords);
+        renderActorVisual("idle", s.idleCast, "📍 出発準備中");
+        map.jumpTo({
+          center: s.coords,
+          zoom: s.zoom,
+          pitch: s.pitch,
+          bearing: s.bearing,
+          padding: VIEW_PADDING
+        });
+      }
+    }
+
+    document.getElementById("btn-prev").addEventListener("click", () => {
+      if (currentStep > 0) goToStage(currentStep - 1, true);
+    });
+
+    document.getElementById("btn-replay").addEventListener("click", () => {
+      goToStage(currentStep, true);
+    });
+
+    document.getElementById("btn-next").addEventListener("click", () => {
+      if (currentStep < stages.length - 1) {
+        goToStage(currentStep + 1, true);
+      } else {
+        stopSegmentSound();
+        document.getElementById("result-modal").classList.add("active");
+      }
+    });
+
+    document.getElementById("btn-restart").addEventListener("click", () => {
+      document.getElementById("result-modal").classList.remove("active");
+      goToStage(0, false);
+    });
+  </script>
+</body>
+</html>
